@@ -45,3 +45,11 @@ PowerPlayer on the phone and grant audio access before browsing local music.
 The media session service declares the Media3 and legacy browser service actions,
 and the required media-playback foreground-service permissions so playback can
 continue with the screen locked or the activity stopped.
+
+Android Auto media discovery is declared with the `com.google.android.gms.car.application`
+metadata and `res/xml/automotive_app_desc.xml`. Service connections return
+immediately using Media3's controller trust defaults: trusted media controllers
+receive playback controls, and untrusted browsers retain read-only library access
+instead of being denied.
+The media-play-from-search action is also registered and resolves voice queries
+through the local music library.

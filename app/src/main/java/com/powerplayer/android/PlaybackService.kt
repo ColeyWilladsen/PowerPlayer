@@ -94,6 +94,25 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    private fun resolvePlayableItem(item: MediaItem): MediaItem? {
+        playlistManager.resolvePlayableItem(item)?.let { return it }
+
+        val tracks = folderScanner.getAllTracks()
+        val query = item.requestMetadata.searchQuery.orEmpty()
+        if (query.isBlank()) {
+            val savedTrackId = settingsRepository.lastPlayedTrackId
+                ?.takeIf { it.startsWith(AudioTrack.TRACK_ID_PREFIX) }
+                ?.removePrefix(AudioTrack.TRACK_ID_PREFIX)
+            return tracks.firstOrNull { it.id == savedTrackId }
+                ?.let(playlistManager::trackItem)
+                ?: tracks.firstOrNull()?.let(playlistManager::trackItem)
+        }
+
+        return voiceSearchHandler.search(tracks, query)
+            .firstOrNull()
+            ?.let(playlistManager::trackItem)
+    }
+
     private fun <T> submitOnIo(block: () -> T): ListenableFuture<T> {
         val future = SettableFuture.create<T>()
         ioExecutor.execute {
@@ -107,6 +126,24 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
+        @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
+        override fun onConnectAsync(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+        ): ListenableFuture<MediaSession.ConnectionResult> {
+            val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+            if (!controller.isTrusted) {
+                result
+                    .setAvailablePlayerCommands(
+                        MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS,
+                    )
+                    .setAvailableSessionCommands(
+                        MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_SESSION_AND_LIBRARY_COMMANDS,
+                    )
+            }
+            return com.google.common.util.concurrent.Futures.immediateFuture(result.build())
+        }
+
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
@@ -173,7 +210,7 @@ class PlaybackService : MediaLibraryService() {
             mediaItems: List<MediaItem>,
         ): ListenableFuture<List<MediaItem>> = submitOnIo {
             mediaItems.map { item ->
-                playlistManager.resolvePlayableItem(item)
+                resolvePlayableItem(item)
                     ?: throw IllegalArgumentException("Unknown playable media ID: ${item.mediaId}")
             }
         }
@@ -186,7 +223,7 @@ class PlaybackService : MediaLibraryService() {
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = submitOnIo {
             val resolvedItems = mediaItems.map { item ->
-                playlistManager.resolvePlayableItem(item)
+                resolvePlayableItem(item)
                     ?: throw IllegalArgumentException("Unknown playable media ID: ${item.mediaId}")
             }
             val selectedItem = resolvedItems.singleOrNull()
