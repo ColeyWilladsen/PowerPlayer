@@ -93,6 +93,22 @@ class PlaylistManager {
         )
     }
 
+    suspend fun restoreFolderPlaylist(
+        folderId: String,
+        savedTrackIds: List<String>?,
+        musicLibrary: MusicLibraryRepository,
+    ): TemporaryPlaylist {
+        val currentPlaylist = createFolderPlaylist(folderId, musicLibrary)
+        if (savedTrackIds == null) return currentPlaylist
+
+        val currentItemsByTrackId = currentPlaylist.mediaItems.associateBy { item ->
+            trackIdFromMediaId(item.mediaId)
+        }
+        return currentPlaylist.copy(
+            mediaItems = savedTrackIds.mapNotNull(currentItemsByTrackId::get),
+        )
+    }
+
     fun folderIdFromMediaId(mediaId: String): String? =
         mediaId.takeIf { it.startsWith(FOLDER_ID_PREFIX) }
             ?.removePrefix(FOLDER_ID_PREFIX)

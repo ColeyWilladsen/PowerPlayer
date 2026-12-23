@@ -3,6 +3,8 @@ package com.powerplayer.android
 import android.app.PendingIntent
 import android.app.SearchManager
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
 import androidx.media3.common.AudioAttributes
@@ -20,10 +22,12 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
 import com.powerplayer.android.library.AudioFileEntity
 import com.powerplayer.android.library.FolderEntity
+import com.powerplayer.android.library.LibraryScanState
 import com.powerplayer.android.library.MusicLibraryRepository
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -40,10 +44,20 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var playlistManager: PlaylistManager
     private lateinit var voiceSearchHandler: VoiceSearchHandler
     private lateinit var settingsRepository: SettingsRepository
+    private var playbackRestoreJob: Job? = null
     private val failedMediaIds = ConcurrentHashMap.newKeySet<String>()
     private val pendingExpandedFolderByTrackId = ConcurrentHashMap<String, String>()
+    private val checkpointHandler = Handler(Looper.getMainLooper())
     @Volatile private var pendingResumeAfterSearch = false
     @Volatile private var activePlaylistFolderId: String? = null
+    private val playbackCheckpoint = object : Runnable {
+        override fun run() {
+            if (::player.isInitialized && player.isPlaying) {
+                savePlaybackState()
+                checkpointHandler.postDelayed(this, PLAYBACK_CHECKPOINT_INTERVAL_MS)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -61,6 +75,8 @@ class PlaybackService : MediaLibraryService() {
                     .build(),
                 true,
             )
+            shuffleModeEnabled = settingsRepository.shuffleModeEnabled
+            repeatMode = settingsRepository.repeatMode
             setHandleAudioBecomingNoisy(true)
             setWakeMode(C.WAKE_MODE_LOCAL)
             addListener(object : Player.Listener {
@@ -83,9 +99,23 @@ class PlaybackService : MediaLibraryService() {
                             "Playback started folderId=${activePlaylistFolderId ?: "unknown"} " +
                                 "mediaId=${player.currentMediaItem?.mediaId}",
                         )
+                        checkpointHandler.removeCallbacks(playbackCheckpoint)
+                        checkpointHandler.postDelayed(
+                            playbackCheckpoint,
+                            PLAYBACK_CHECKPOINT_INTERVAL_MS,
+                        )
                     } else {
+                        checkpointHandler.removeCallbacks(playbackCheckpoint)
                         savePlaybackState()
                     }
+                }
+
+                override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                    savePlaybackState()
+                }
+
+                override fun onRepeatModeChanged(repeatMode: Int) {
+                    savePlaybackState()
                 }
 
                 override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
@@ -108,6 +138,7 @@ class PlaybackService : MediaLibraryService() {
         librarySession = MediaLibrarySession.Builder(this, player, LibraryCallback())
             .setSessionActivity(sessionActivity)
             .build()
+        restorePlaybackState()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession =
@@ -122,6 +153,7 @@ class PlaybackService : MediaLibraryService() {
             val query = searchIntent.getStringExtra(SearchManager.QUERY).orEmpty()
             serviceScope.launch {
                 try {
+                    playbackRestoreJob?.join()
                     playLegacySearchRequest(query)
                 } catch (exception: CancellationException) {
                     throw exception
@@ -139,6 +171,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        checkpointHandler.removeCallbacks(playbackCheckpoint)
         savePlaybackState()
         librarySession.release()
         player.release()
@@ -151,6 +184,8 @@ class PlaybackService : MediaLibraryService() {
         settingsRepository.savePlaybackState(
             player.currentMediaItem?.mediaId,
             player.currentPosition,
+            player.shuffleModeEnabled,
+            player.repeatMode,
         )
     }
 
@@ -319,6 +354,7 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: List<MediaItem>,
         ): ListenableFuture<List<MediaItem>> = submitOnIo {
+            playbackRestoreJob?.join()
             pendingResumeAfterSearch = false
             mediaItems.flatMap { item ->
                 if (item.requestMetadata.searchQuery != null) {
@@ -345,6 +381,7 @@ class PlaybackService : MediaLibraryService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = submitOnIo {
+            playbackRestoreJob?.join()
             failedMediaIds.clear()
             val selectedItem = mediaItems.singleOrNull()
             val shouldResume = pendingResumeAfterSearch ||
@@ -442,6 +479,7 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             isForPlayback: Boolean,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = submitOnIo {
+            playbackRestoreJob?.join()
             savedPlaybackItems()
         }
     }
@@ -482,8 +520,18 @@ class PlaybackService : MediaLibraryService() {
         val savedMediaId = settingsRepository.lastPlayedTrackId
         val fileId = savedMediaId?.let(playlistManager::trackIdFromMediaId)
         val file = if (fileId == null) null else musicLibrary.findAudioFileById(fileId)
-        if (file == null) {
-            Log.w(TAG, "Playback failed: no saved track is available to resume")
+        val savedFolderId = settingsRepository.lastSelectedFolderId
+        val savedFolder = if (savedFolderId == null) {
+            null
+        } else {
+            musicLibrary.findFolderById(savedFolderId)
+        }
+        val folder = savedFolder ?: file?.let { musicLibrary.findFolderById(it.folderId) }
+        if (savedFolderId != null && savedFolder == null) {
+            Log.w(TAG, "Saved playlist folder is unavailable; trying the saved track's folder")
+        }
+        if (folder == null) {
+            Log.w(TAG, "Playback recovery unavailable: saved folder and track are missing")
             return MediaSession.MediaItemsWithStartPosition(
                 emptyList(),
                 C.INDEX_UNSET,
@@ -491,17 +539,119 @@ class PlaybackService : MediaLibraryService() {
             )
         }
 
-        val queue = folderQueue(file, savedMediaId)
-        activePlaylistFolderId = file.folderId
+        val hasMatchingSavedDefinition =
+            folder.folderId == savedFolderId && settingsRepository.hasSavedPlaylistDefinition
+        val savedTrackIds = settingsRepository.lastPlaylistTrackIds
+            .takeIf { hasMatchingSavedDefinition }
+        val restoredItems = playlistManager.restoreFolderPlaylist(
+            folder.folderId,
+            savedTrackIds,
+            musicLibrary,
+        ).mediaItems
+        val missingTrackCount = savedTrackIds?.size?.minus(restoredItems.size) ?: 0
+        if (!hasMatchingSavedDefinition) {
+            Log.i(TAG, "Rebuilding the saved playlist definition from the available folder")
+        }
+        if (missingTrackCount > 0 || !hasMatchingSavedDefinition) {
+            if (missingTrackCount > 0) {
+                Log.w(TAG, "Saved playlist contains $missingTrackCount unavailable tracks")
+            }
+            if (!settingsRepository.savePlaylistDefinition(
+                    folder.folderId,
+                    restoredItems.mapNotNull { playlistManager.trackIdFromMediaId(it.mediaId) },
+                )
+            ) {
+                Log.e(TAG, "Could not persist the recovered playlist definition")
+            }
+        }
+        if (restoredItems.isEmpty()) {
+            Log.w(TAG, "Playback recovery unavailable: saved playlist has no playable tracks")
+            return MediaSession.MediaItemsWithStartPosition(
+                emptyList(),
+                C.INDEX_UNSET,
+                C.TIME_UNSET,
+            )
+        }
+
+        activePlaylistFolderId = folder.folderId
+        val startIndex = restoredItems.indexOfFirst { it.mediaId == savedMediaId }
+        if (startIndex == -1) {
+            Log.w(TAG, "Saved current track is unavailable; restoring at the first playable track")
+        }
+        val restoredPosition = if (startIndex == -1) {
+            0L
+        } else {
+            val position = settingsRepository.lastPlayedPositionMs
+            if (file?.duration?.takeIf { it > 0L } == null) {
+                position
+            } else {
+                position.coerceAtMost(file.duration)
+            }
+        }
         Log.i(
             TAG,
-            "Resume playlist generated folderId=${file.folderId} trackCount=${queue.first.size}",
+            "Resume playlist restored folderId=${folder.folderId} trackCount=${restoredItems.size}",
         )
         return MediaSession.MediaItemsWithStartPosition(
-            queue.first,
-            queue.second,
-            settingsRepository.lastPlayedPositionMs,
+            restoredItems,
+            startIndex.coerceAtLeast(0),
+            restoredPosition,
         )
+    }
+
+    private fun restorePlaybackState() {
+        playbackRestoreJob = serviceScope.launch {
+            try {
+                if (settingsRepository.lastSelectedFolderId == null &&
+                    settingsRepository.lastPlayedTrackId == null
+                ) {
+                    return@launch
+                }
+                val restored = savedPlaybackItems()
+                if (restored.mediaItems.isEmpty()) return@launch
+                withContext(Dispatchers.Main.immediate) {
+                    if (player.mediaItemCount == 0) {
+                        player.setMediaItems(
+                            restored.mediaItems,
+                            restored.startIndex,
+                            restored.startPositionMs,
+                        )
+                        player.prepare()
+                        Log.i(TAG, "Restored saved queue in paused state; automatic playback skipped")
+                    }
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                Log.e(TAG, "Could not restore saved playback state", exception)
+            }
+        }
+        serviceScope.launch {
+            try {
+                if (musicLibrary.selectedMusicFolderUri == null) return@launch
+                musicLibrary.startScan().join()
+                when (val state = musicLibrary.scanState.value) {
+                    is LibraryScanState.Failed ->
+                        Log.e(TAG, "Library restore scan failed: ${state.message}")
+                    is LibraryScanState.Complete -> {
+                        if (state.issues.isNotEmpty()) {
+                            Log.w(
+                                TAG,
+                                "Library scan found ${state.issues.size} issue(s); " +
+                                    "first issue: ${state.issues.first()}",
+                            )
+                            state.issues.drop(1).take(MAX_SCAN_ISSUES_TO_LOG - 1)
+                                .forEach { Log.w(TAG, "Library scan issue: $it") }
+                        }
+                    }
+                    else -> Unit
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                Log.e(TAG, "Could not refresh the persisted music library", exception)
+            }
+        }
     }
 
     private fun recordPlaylistGenerated(
@@ -510,6 +660,12 @@ class PlaybackService : MediaLibraryService() {
         source: String,
     ) {
         activePlaylistFolderId = folderId
+        val trackIds = items.mapNotNull { item ->
+            playlistManager.trackIdFromMediaId(item.mediaId)
+        }
+        if (!settingsRepository.savePlaylistDefinition(folderId, trackIds)) {
+            Log.e(TAG, "Could not persist the $source playlist definition folderId=$folderId")
+        }
         if (items.isEmpty()) {
             Log.e(TAG, "Playback failed: $source playlist is empty folderId=$folderId")
         } else {
@@ -585,6 +741,7 @@ class PlaybackService : MediaLibraryService() {
             return
         }
 
+        val shouldResumePlayback = player.playWhenReady
         player.currentMediaItem?.mediaId?.let(failedMediaIds::add)
         val repeatMode = player.repeatMode
         if (repeatMode == Player.REPEAT_MODE_ONE) player.repeatMode = Player.REPEAT_MODE_OFF
@@ -613,7 +770,7 @@ class PlaybackService : MediaLibraryService() {
         player.repeatMode = repeatMode
         if (foundPlayableItem) {
             player.prepare()
-            player.play()
+            if (shouldResumePlayback) player.play() else player.pause()
         } else {
             player.stop()
         }
@@ -627,6 +784,8 @@ class PlaybackService : MediaLibraryService() {
 
     private companion object {
         const val TAG = "PowerPlayerPlayback"
+        const val PLAYBACK_CHECKPOINT_INTERVAL_MS = 30_000L
+        const val MAX_SCAN_ISSUES_TO_LOG = 10
     }
 }
 

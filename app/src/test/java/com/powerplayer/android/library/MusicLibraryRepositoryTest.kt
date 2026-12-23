@@ -155,6 +155,18 @@ class MusicLibraryRepositoryTest {
         assertFalse(actualIds.contains(StableIds.fromDocumentUri(brokenTrack.uri.toString())))
         assertFalse(actualIds.contains(StableIds.fromDocumentUri(jazzTrack.uri.toString())))
 
+        val restoredPlaylist = manager.restoreFolderPlaylist(
+            playlist.folderId,
+            listOf(expectedIds.last(), "removed-track-id", expectedIds.first()),
+            repository,
+        )
+        assertEquals(
+            listOf(expectedIds.last(), expectedIds.first()),
+            restoredPlaylist.mediaItems.mapNotNull {
+                manager.trackIdFromMediaId(it.mediaId)
+            },
+        )
+
         val shuffledIds = manager.createFolderPlaylist(
             playlist.folderId,
             repository,

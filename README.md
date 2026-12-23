@@ -39,7 +39,9 @@ the selection is reused after restarts. No broad storage permission is required.
   disconnection, and a player-managed local wake mode for screen-off playback.
   Android's audio system handles Bluetooth, wired, and Android Auto routing;
   Media3's session service manages the playback notification and foreground
-  service lifecycle.
+  service lifecycle. Platform audio focus handles calls and temporary
+  navigation interruptions; noisy-route handling pauses when a Bluetooth or
+  wired output disconnects.
 - Android Auto browses a standard `Folders` category and indexed folder
   hierarchy through MediaLibrarySession callbacks; folders are both browsable
   and playable, with no custom Android Auto screens.
@@ -64,15 +66,26 @@ the selection is reused after restarts. No broad storage permission is required.
   later library scans do not mutate a queue already in progress. ExoPlayer
   provides shuffle/repeat controls, and playback errors advance past failed
   tracks. The service-owned queue survives ordinary Activity recreation.
+- Playback state checkpoints the active folder, ordered track IDs, current
+  track/position, shuffle, and repeat settings. After process recreation the
+  service restores a paused queue without starting audio; Android Auto can
+  reconnect to the library and request playback resumption. Position is saved
+  during playback at 30-second intervals and on player state changes.
 - `VoiceSearchHandler` normalizes media-search queries, prioritizes exact and
   unique folder-name matches over track metadata, and resolves duplicate folder
   names deterministically.
-- `SettingsRepository` stores the selected root folder and last track/position
-  for playback resumption.
+- `SettingsRepository` stores the selected root folder and playback recovery
+  state. Service startup refreshes the persisted library asynchronously and
+  reports revoked permissions, scan issues, missing tracks, and decoder errors
+  to the local `PowerPlayerPlayback` log.
 
 The media session service declares the Media3 and legacy browser service actions,
 and the required media-playback foreground-service permissions so playback can
-continue with the screen locked or the activity stopped.
+continue with the screen locked or the activity stopped. Reconnecting Android
+Auto does not itself issue a play command; the restored queue remains paused
+until the user or media controller requests playback. The app relies on Android
+for audio routing and focus changes rather than tracking car or Bluetooth
+connections with custom polling.
 
 Android Auto media discovery is declared with the `com.google.android.gms.car.application`
 metadata and `res/xml/automotive_app_desc.xml`. Service connections return
