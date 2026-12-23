@@ -18,12 +18,12 @@ import com.google.common.util.concurrent.SettableFuture
 import com.powerplayer.android.library.AudioFileEntity
 import com.powerplayer.android.library.FolderEntity
 import com.powerplayer.android.library.MusicLibraryRepository
-import com.powerplayer.android.library.StableIds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 class PlaybackService : MediaLibraryService() {
@@ -35,6 +35,8 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var playlistManager: PlaylistManager
     private lateinit var voiceSearchHandler: VoiceSearchHandler
     private lateinit var settingsRepository: SettingsRepository
+    private val failedMediaIds = ConcurrentHashMap.newKeySet<String>()
+    private val pendingExpandedFolderByTrackId = ConcurrentHashMap<String, String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -69,6 +71,10 @@ class PlaybackService : MediaLibraryService() {
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (!isPlaying) savePlaybackState()
+                }
+
+                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                    skipFailedMediaItem()
                 }
             })
         }
@@ -108,18 +114,26 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
-    private suspend fun resolvePlayableItem(item: MediaItem): MediaItem? {
-        if (item.localConfiguration != null) return item
+    private suspend fun resolvePlayableItems(item: MediaItem): List<MediaItem>? {
+        if (item.localConfiguration != null) return listOf(item)
+
+        val folderId = playlistManager.folderIdFromMediaId(item.mediaId)
+        if (folderId != null) {
+            return playlistManager.createFolderPlaylist(folderId, musicLibrary).mediaItems
+        }
+
         val fileId = playlistManager.trackIdFromMediaId(item.mediaId)
         if (fileId != null) {
-            return musicLibrary.findAudioFileById(fileId)?.let(playlistManager::trackItem)
+            return musicLibrary.findAudioFileById(fileId)
+                ?.let { listOf(playlistManager.trackItem(it)) }
         }
 
         val query = item.requestMetadata.searchQuery.orEmpty()
         if (query.isBlank()) return null
         val track = voiceSearchHandler.search(getVoiceSearchTracks(), query).firstOrNull()
             ?: return null
-        return musicLibrary.findAudioFileById(track.id)?.let(playlistManager::trackItem)
+        return musicLibrary.findAudioFileById(track.id)
+            ?.let { listOf(playlistManager.trackItem(it)) }
     }
 
     private fun <T> submitOnIo(block: suspend () -> T): ListenableFuture<T> {
@@ -232,9 +246,17 @@ class PlaybackService : MediaLibraryService() {
             controller: MediaSession.ControllerInfo,
             mediaItems: List<MediaItem>,
         ): ListenableFuture<List<MediaItem>> = submitOnIo {
-            mediaItems.map { item ->
-                resolvePlayableItem(item)
-                    ?: throw IllegalArgumentException("Unknown playable media ID: ${item.mediaId}")
+            mediaItems.flatMap { item ->
+                val folderId = playlistManager.folderIdFromMediaId(item.mediaId)
+                if (folderId != null) {
+                    val playlist = playlistManager.createFolderPlaylist(folderId, musicLibrary)
+                    playlist.mediaItems.forEach { playlistItem ->
+                        pendingExpandedFolderByTrackId[playlistItem.mediaId] = folderId
+                    }
+                    playlist.mediaItems
+                } else resolvePlayableItems(item) ?: run {
+                    throw IllegalArgumentException("Unknown playable media ID: ${item.mediaId}")
+                }
             }
         }
 
@@ -245,26 +267,68 @@ class PlaybackService : MediaLibraryService() {
             startIndex: Int,
             startPositionMs: Long,
         ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = submitOnIo {
-            val resolvedItems = mediaItems.map { item ->
-                resolvePlayableItem(item)
-                    ?: throw IllegalArgumentException("Unknown playable media ID: ${item.mediaId}")
-            }
-            val selectedFileId = resolvedItems.singleOrNull()
+            failedMediaIds.clear()
+            val selectedItem = mediaItems.singleOrNull()
+            val selectedTrackId = selectedItem
                 ?.mediaId
                 ?.let(playlistManager::trackIdFromMediaId)
-            val selectedFile = if (selectedFileId == null) {
+            val expandedFolderId = selectedTrackId?.let { trackId ->
+                pendingExpandedFolderByTrackId.remove(PlaylistManager.trackMediaId(trackId))
+            }
+            pendingExpandedFolderByTrackId.clear()
+            val selectedFolderId = selectedItem
+                ?.mediaId
+                ?.let(playlistManager::folderIdFromMediaId)
+            if (selectedFolderId != null) {
+                val playlist = playlistManager.createFolderPlaylist(selectedFolderId, musicLibrary)
+                return@submitOnIo MediaSession.MediaItemsWithStartPosition(
+                    playlist.mediaItems,
+                    if (playlist.mediaItems.isEmpty()) C.INDEX_UNSET else 0,
+                    startPositionMs,
+                )
+            }
+
+            val selectedFile = if (selectedTrackId == null) {
                 null
             } else {
-                musicLibrary.findAudioFileById(selectedFileId)
+                musicLibrary.findAudioFileById(selectedTrackId)
             }
-            if (selectedFile == null) {
+            if (selectedFile != null) {
+                val playlist = playlistManager.createFolderPlaylist(
+                    expandedFolderId ?: selectedFile.folderId,
+                    musicLibrary,
+                )
+                val selectedIndex = playlist.mediaItems.indexOfFirst {
+                    playlistManager.trackIdFromMediaId(it.mediaId) == selectedFile.fileId
+                }
+                return@submitOnIo MediaSession.MediaItemsWithStartPosition(
+                    playlist.mediaItems,
+                    if (playlist.mediaItems.isEmpty()) C.INDEX_UNSET else selectedIndex.coerceAtLeast(0),
+                    startPositionMs,
+                )
+            }
+
+            val resolvedItems = mediaItems.flatMap { item ->
+                resolvePlayableItems(item) ?: run {
+                    throw IllegalArgumentException("Unknown playable media ID: ${item.mediaId}")
+                }
+            }
+            val resolvedFileId = resolvedItems.singleOrNull()
+                ?.mediaId
+                ?.let(playlistManager::trackIdFromMediaId)
+            val resolvedFile = if (resolvedFileId == null) {
+                null
+            } else {
+                musicLibrary.findAudioFileById(resolvedFileId)
+            }
+            if (resolvedFile == null) {
                 MediaSession.MediaItemsWithStartPosition(
                     resolvedItems,
-                    startIndex,
+                    if (resolvedItems.isEmpty()) C.INDEX_UNSET else startIndex,
                     startPositionMs,
                 )
             } else {
-                val queue = directFolderQueue(selectedFile)
+                val queue = folderQueue(resolvedFile)
                 MediaSession.MediaItemsWithStartPosition(
                     queue.first,
                     queue.second,
@@ -288,7 +352,7 @@ class PlaybackService : MediaLibraryService() {
                     C.TIME_UNSET,
                 )
             } else {
-                val queue = directFolderQueue(file)
+                val queue = folderQueue(file, savedMediaId)
                 MediaSession.MediaItemsWithStartPosition(
                     queue.first,
                     queue.second,
@@ -320,10 +384,54 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
-    private suspend fun directFolderQueue(file: AudioFileEntity): Pair<List<MediaItem>, Int> {
-        val files = musicLibrary.getDirectAudioFiles(file.folderId).ifEmpty { listOf(file) }
-        val startIndex = files.indexOfFirst { it.fileId == file.fileId }.coerceAtLeast(0)
-        return files.map(playlistManager::trackItem) to startIndex
+    private suspend fun folderQueue(
+        file: AudioFileEntity,
+        preferredMediaId: String? = PlaylistManager.trackMediaId(file.fileId),
+    ): Pair<List<MediaItem>, Int> {
+        val playlist = playlistManager.createFolderPlaylist(file.folderId, musicLibrary)
+        val selectedIndex = playlist.mediaItems.indexOfFirst { it.mediaId == preferredMediaId }
+        return playlist.mediaItems to selectedIndex.coerceAtLeast(0)
+    }
+
+    private fun skipFailedMediaItem() {
+        val mediaCount = player.mediaItemCount
+        if (mediaCount == 0) {
+            player.stop()
+            return
+        }
+
+        player.currentMediaItem?.mediaId?.let(failedMediaIds::add)
+        val repeatMode = player.repeatMode
+        if (repeatMode == Player.REPEAT_MODE_ONE) player.repeatMode = Player.REPEAT_MODE_OFF
+
+        var foundPlayableItem = false
+        for (attempt in 0 until mediaCount) {
+            if (player.nextMediaItemIndex == C.INDEX_UNSET) break
+            player.seekToNextMediaItem()
+            val nextMediaId = player.currentMediaItem?.mediaId
+            if (nextMediaId != null && nextMediaId !in failedMediaIds) {
+                foundPlayableItem = true
+                break
+            }
+        }
+
+        if (!foundPlayableItem && repeatMode == Player.REPEAT_MODE_ONE) {
+            for (index in 0 until mediaCount) {
+                if (player.getMediaItemAt(index).mediaId !in failedMediaIds) {
+                    player.seekTo(index, 0L)
+                    foundPlayableItem = true
+                    break
+                }
+            }
+        }
+
+        player.repeatMode = repeatMode
+        if (foundPlayableItem) {
+            player.prepare()
+            player.play()
+        } else {
+            player.stop()
+        }
     }
 
     private fun pageItems(items: List<MediaItem>, page: Int, pageSize: Int): List<MediaItem> {

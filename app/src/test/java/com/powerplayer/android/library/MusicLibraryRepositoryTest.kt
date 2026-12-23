@@ -3,10 +3,12 @@ package com.powerplayer.android.library
 import android.content.Context
 import android.net.Uri
 import androidx.room.Room
+import com.powerplayer.android.PlaylistManager
 import com.powerplayer.android.SettingsRepository
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -106,6 +108,69 @@ class MusicLibraryRepositoryTest {
         assertEquals(2, repository.getLibrarySummary().rootFolder!!.recursiveTrackCount)
         assertEquals(2, repository.searchAudioFiles("a").size)
         assertEquals(1, repository.getDirectAudioFiles(parentFolder.folderId).size)
+    }
+
+    @Test
+    fun folderPlaylistIncludesDescendantsInOrderAndSkipsBrokenFiles() = runBlocking {
+        val classicRock = root.folder("Classic Rock")
+        val topTrack = classicRock.file("Track 10.mp3")
+        val unnumberedTrack = classicRock.file("Unnumbered.mp3")
+        val aerosmith = classicRock.folder("Aerosmith")
+        val aeroTrackThree = aerosmith.file("Track 03.mp3")
+        val aeroTrackOne = aerosmith.file("Track 01.mp3")
+        val brokenTrack = aerosmith.file("Broken.mp3")
+        val bostonTrack = classicRock.folder("Boston").file("Boston.flac")
+        val jazzTrack = root.folder("Jazz").file("So What.flac")
+        metadata.values[topTrack.uri.toString()] = ExtractedAudioMetadata(trackNumber = 10)
+        metadata.values[aeroTrackThree.uri.toString()] = ExtractedAudioMetadata(trackNumber = 3)
+        metadata.values[aeroTrackOne.uri.toString()] = ExtractedAudioMetadata(trackNumber = 1)
+        metadata.values[brokenTrack.uri.toString()] = ExtractedAudioMetadata(error = "bad audio")
+        repository.selectMusicFolder(root.uri).join()
+
+        val manager = PlaylistManager()
+        val playlist = manager.createFolderPlaylist(
+            StableIds.fromDocumentUri(
+                repository.findFolderByName("Classic Rock")!!.documentUri,
+            ),
+            repository,
+        )
+        val expectedIds = listOf(
+            topTrack,
+            unnumberedTrack,
+            aeroTrackOne,
+            aeroTrackThree,
+            bostonTrack,
+        ).map { StableIds.fromDocumentUri(it.uri.toString()) }
+        val actualIds = playlist.mediaItems.mapNotNull {
+            manager.trackIdFromMediaId(it.mediaId)
+        }
+
+        assertEquals(expectedIds, actualIds)
+        assertEquals(actualIds.size, actualIds.toSet().size)
+        assertFalse(actualIds.contains(StableIds.fromDocumentUri(brokenTrack.uri.toString())))
+        assertFalse(actualIds.contains(StableIds.fromDocumentUri(jazzTrack.uri.toString())))
+
+        val shuffledIds = manager.createFolderPlaylist(
+            playlist.folderId,
+            repository,
+            shuffle = true,
+        ).mediaItems.mapNotNull { manager.trackIdFromMediaId(it.mediaId) }
+        assertEquals(expectedIds.toSet(), shuffledIds.toSet())
+        assertEquals(shuffledIds.size, shuffledIds.toSet().size)
+
+        val laterTrack = classicRock.file("Later.mp3")
+        repository.startScan().join()
+        assertEquals(
+            expectedIds,
+            playlist.mediaItems.mapNotNull { manager.trackIdFromMediaId(it.mediaId) },
+        )
+        val rescannedPlaylist = manager.createFolderPlaylist(playlist.folderId, repository)
+        assertTrue(
+            rescannedPlaylist.mediaItems.any {
+                manager.trackIdFromMediaId(it.mediaId) ==
+                    StableIds.fromDocumentUri(laterTrack.uri.toString())
+            },
+        )
     }
 
     @Test

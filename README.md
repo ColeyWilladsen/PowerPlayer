@@ -54,7 +54,14 @@ the selection is reused after restarts. No broad storage permission is required.
 - The Room catalog stores stable document-URI-derived IDs and supports folder
   name lookup, descendant traversal, and recursive audio retrieval for the
   service's browse and search requests.
-- `PlaylistManager` creates browseable and playable Media3 items.
+- `PlaylistManager` builds temporary in-memory playlists for a selected folder,
+  including descendants in alphabetical folder order and tracks ordered by
+  embedded track number then filename. It filters scan-marked unreadable files
+  and never creates physical playlist files.
+- Playing a folder replaces ExoPlayer's queue with that fixed playlist snapshot;
+  later library scans do not mutate a queue already in progress. ExoPlayer
+  provides shuffle/repeat controls, and playback errors advance past failed
+  tracks. The service-owned queue survives ordinary Activity recreation.
 - `VoiceSearchHandler` matches spoken/search queries against track metadata.
 - `SettingsRepository` stores the selected root folder and last track/position
   for playback resumption.
