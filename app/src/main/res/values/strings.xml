@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">PowerPlayer</string>
+    <string name="welcome_title">PowerPlayer</string>
+    <string name="welcome_message">Your music library is available to Android Auto and other media controllers. Playback runs in a background media service.</string>
+    <string name="audio_access_granted">Audio access is enabled. Connect Android Auto or use a media controller to browse and play your music.</string>
+    <string name="audio_access_needed">Grant audio access to let PowerPlayer find music on this device.</string>
+    <string name="grant_audio_access">Grant audio access</string>
+</resources>
