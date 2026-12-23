@@ -1,8 +1,33 @@
 <resources>
     <string name="app_name">PowerPlayer</string>
     <string name="welcome_title">PowerPlayer</string>
-    <string name="welcome_message">Your music library is available to Android Auto and other media controllers. Playback runs in a background media service.</string>
-    <string name="audio_access_granted">Audio access is enabled. Connect Android Auto or use a media controller to browse and play your music.</string>
-    <string name="audio_access_needed">Grant audio access to let PowerPlayer find music on this device.</string>
-    <string name="grant_audio_access">Grant audio access</string>
+    <string name="library_settings_description">Choose one Music folder to index its MP3 and FLAC files. The index is stored offline and remains available to Android Auto when this screen is closed.</string>
+    <string name="select_music_folder">Select Music Folder</string>
+    <string name="rescan_music_library">Rescan Music Library</string>
+    <string name="music_folder_not_selected">Select a Music folder to build your offline library.</string>
+    <string name="music_folder_index_not_ready">The selected folder has not been indexed yet.</string>
+    <string name="music_folder_name">Music</string>
+    <string name="music_library_summary">Music folder: %1$s\n%2$s in %3$s.</string>
+    <string name="library_scan_started">Scanning the selected Music folder…</string>
+    <string name="library_scan_progress">Scanned %1$s and found %2$s.\n%3$s</string>
+    <string name="library_scan_complete">Indexed %1$s in %2$s.</string>
+    <string name="library_scan_complete_with_issues">Indexed %1$s in %2$s with %3$s. First issue: %4$s</string>
+    <string name="library_scan_failed">Library scan failed. The previous index was preserved.\n%1$s</string>
+    <string name="folder_selection_failed">Could not select that folder. Choose an accessible Music folder and try again.</string>
+    <string name="folder_picker_unavailable">The system folder picker is unavailable on this device.</string>
+    <string name="folder_permission_not_persistable">The folder provider did not grant persistent read access. Select a folder from a supported provider.</string>
+    <string name="folder_unavailable">The selected folder is no longer available or readable.</string>
+    <string name="folder_access_revoked">Access to the selected folder was revoked. Select it again to restore access.</string>
+    <plurals name="audio_file_count">
+        <item quantity="one">%d audio file</item>
+        <item quantity="other">%d audio files</item>
+    </plurals>
+    <plurals name="folder_count">
+        <item quantity="one">%d folder</item>
+        <item quantity="other">%d folders</item>
+    </plurals>
+    <plurals name="file_issue_count">
+        <item quantity="one">%d file issue</item>
+        <item quantity="other">%d file issues</item>
+    </plurals>
 </resources>

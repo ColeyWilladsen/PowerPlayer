@@ -27,8 +27,10 @@ Install on a connected Android device:
 .\gradlew.bat :app:installDebug
 ```
 
-The app targets API 36 and requires Android 8.0 (API 26) or newer. Open
-PowerPlayer on the phone and grant audio access before browsing local music.
+The app targets API 36 and requires Android 8.0 (API 26) or newer. On first
+launch, choose **Select Music Folder** and select the root folder using the
+system folder picker. PowerPlayer persists the SAF read grant and selected URI;
+the selection is reused after restarts. No broad storage permission is required.
 
 ## Android Auto and playback architecture
 
@@ -40,12 +42,22 @@ PowerPlayer on the phone and grant audio access before browsing local music.
   service lifecycle.
 - Android Auto browses the service's root, songs, and folder hierarchy using
   standard media-browser APIs; there are no custom Android Auto screens.
-- `FolderScanner` reads audio metadata and content URIs from MediaStore.
+- `MainActivity` provides folder selection and rescanning controls. Selection
+  uses `ACTION_OPEN_DOCUMENT_TREE`; access is retained with a persistable SAF
+  grant, not broad filesystem permissions.
+- `FolderScanner` recursively enumerates the selected document tree on an IO
+  dispatcher and indexes MP3/FLAC files, empty folders, metadata, and artwork.
+- `MusicLibraryRepository` owns an application-scoped scan coroutine and
+  persists the folder/file catalog in Room. Complete scans are committed in a
+  transaction; a failed or cancelled scan leaves the previous catalog intact.
+  Rescans reuse metadata for unchanged files.
+- The Room catalog stores stable document-URI-derived IDs and supports folder
+  name lookup, descendant traversal, and recursive audio retrieval for the
+  service's browse and search requests.
 - `PlaylistManager` creates browseable and playable Media3 items.
 - `VoiceSearchHandler` matches spoken/search queries against track metadata.
-- `SettingsRepository` stores the last track and position for playback
-  resumption.
-- `MainActivity` requests the runtime audio permission and does not own playback.
+- `SettingsRepository` stores the selected root folder and last track/position
+  for playback resumption.
 
 The media session service declares the Media3 and legacy browser service actions,
 and the required media-playback foreground-service permissions so playback can
@@ -58,3 +70,14 @@ receive playback controls, and untrusted browsers retain read-only library acces
 instead of being denied.
 The media-play-from-search action is also registered and resolves voice queries
 through the local music library.
+
+## Library tests
+
+Run the catalog scanner and Room repository tests on the host:
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest --tests com.powerplayer.android.FolderScannerTest --tests com.powerplayer.android.library.MusicLibraryRepositoryTest
+```
+
+The test suite includes a synthetic 10,000-track, 561-folder fixture and prints
+scan, lookup, retrieval, database-size, and approximate-memory measurements.

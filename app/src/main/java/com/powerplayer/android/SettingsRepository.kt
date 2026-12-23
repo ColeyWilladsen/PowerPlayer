@@ -14,6 +14,12 @@ class SettingsRepository(context: Context) {
     val lastPlayedPositionMs: Long
         get() = preferences.getLong(KEY_POSITION_MS, 0L)
 
+    val selectedMusicFolderUri: String?
+        get() = preferences.getString(KEY_MUSIC_FOLDER_URI, null)
+
+    fun saveSelectedMusicFolderUri(uri: String): Boolean =
+        preferences.edit().putString(KEY_MUSIC_FOLDER_URI, uri).commit()
+
     fun savePlaybackState(mediaId: String?, positionMs: Long) {
         if (mediaId?.startsWith(AudioTrack.TRACK_ID_PREFIX) != true) return
         preferences.edit()
@@ -26,5 +32,6 @@ class SettingsRepository(context: Context) {
         const val PREFERENCES_NAME = "playback_settings"
         const val KEY_TRACK_ID = "last_played_track_id"
         const val KEY_POSITION_MS = "last_played_position_ms"
+        const val KEY_MUSIC_FOLDER_URI = "selected_music_folder_uri"
     }
 }
