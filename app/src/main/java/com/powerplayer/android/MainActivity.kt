@@ -2,25 +2,35 @@ package com.powerplayer.android
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.view.Gravity
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.ListView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.util.TypedValue
 import androidx.documentfile.provider.DocumentFile
+import androidx.media3.common.MediaItem
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import com.powerplayer.android.library.LibraryScanState
 import com.powerplayer.android.library.LibrarySummary
+import com.powerplayer.android.library.FolderEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ExecutionException
+import com.google.common.util.concurrent.ListenableFuture
 
 class MainActivity : Activity() {
     private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -32,6 +42,9 @@ class MainActivity : Activity() {
     private lateinit var scanStatus: TextView
     private lateinit var selectFolderButton: Button
     private lateinit var rescanButton: Button
+    private lateinit var folderListTitle: TextView
+    private lateinit var folderList: ListView
+    private var mediaControllerFuture: ListenableFuture<MediaController>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,6 +79,12 @@ class MainActivity : Activity() {
             text = getString(R.string.rescan_music_library)
             setOnClickListener { musicLibrary.startScan() }
         }
+        folderListTitle = TextView(this).apply {
+            text = getString(R.string.play_music_folder)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setPadding(0, dp(20), 0, dp(8))
+        }
+        folderList = ListView(this)
 
         content.addView(title, matchWidth())
         content.addView(description, matchWidth())
@@ -73,6 +92,15 @@ class MainActivity : Activity() {
         content.addView(selectFolderButton, matchWidth())
         content.addView(rescanButton, matchWidth())
         content.addView(scanStatus, matchWidth())
+        content.addView(folderListTitle, matchWidth())
+        content.addView(
+            folderList,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f,
+            ),
+        )
         setContentView(content)
 
         activityScope.launch {
@@ -88,6 +116,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         activityScope.cancel()
+        mediaControllerFuture?.let(MediaController::releaseFuture)
         super.onDestroy()
     }
 
@@ -173,6 +202,13 @@ class MainActivity : Activity() {
                 musicLibrary.isFolderAccessPersisted(Uri.parse(it))
             } ?: false
             renderLibrarySummary(summary, hasPersistedAccess)
+            if (summary.rootFolder != null && hasPersistedAccess) {
+                refreshFolderList()
+            } else {
+                folderListTitle.visibility = ViewGroup.GONE
+                folderList.visibility = ViewGroup.GONE
+                folderList.adapter = null
+            }
 
             if (
                 selectedUri != null &&
@@ -216,6 +252,60 @@ class MainActivity : Activity() {
                 rescanButton.isEnabled = true
             }
         }
+    }
+
+    private fun refreshFolderList() {
+        activityScope.launch {
+            val folders = musicLibrary.getAllFolders()
+            val labels = withContext(Dispatchers.Default) {
+                folders.map { folder ->
+                    folder.relativePath.ifBlank { folder.folderName }
+                }
+            }
+            folderList.adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_list_item_1,
+                labels,
+            )
+            folderList.setOnItemClickListener { _, _, position, _ ->
+                playFolder(folders[position])
+            }
+            folderListTitle.visibility = ViewGroup.VISIBLE
+            folderList.visibility = ViewGroup.VISIBLE
+        }
+    }
+
+    private fun playFolder(folder: FolderEntity) {
+        val future = mediaControllerFuture ?: MediaController.Builder(
+            this,
+            SessionToken(this, ComponentName(this, PlaybackService::class.java)),
+        ).buildAsync().also { mediaControllerFuture = it }
+        future.addListener(
+            {
+                if (isFinishing || isDestroyed) return@addListener
+                try {
+                    val controller = future.get()
+                    controller.setMediaItem(
+                        MediaItem.Builder()
+                            .setMediaId(PlaylistManager.folderMediaId(folder.folderId))
+                            .build(),
+                    )
+                    controller.prepare()
+                    controller.play()
+                    scanStatus.setText(R.string.folder_playback_started)
+                } catch (exception: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    showFolderError(getString(R.string.folder_playback_failed))
+                } catch (exception: ExecutionException) {
+                    showFolderError(
+                        exception.cause?.message ?: getString(R.string.folder_playback_failed),
+                    )
+                } catch (exception: IllegalStateException) {
+                    showFolderError(exception.message ?: getString(R.string.folder_playback_failed))
+                }
+            },
+            { command -> runOnUiThread(command) },
+        )
     }
 
     private fun renderScanState(state: LibraryScanState) {

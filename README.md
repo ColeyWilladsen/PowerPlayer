@@ -40,11 +40,13 @@ the selection is reused after restarts. No broad storage permission is required.
   Android's audio system handles Bluetooth, wired, and Android Auto routing;
   Media3's session service manages the playback notification and foreground
   service lifecycle.
-- Android Auto browses the service's root, songs, and folder hierarchy using
-  standard media-browser APIs; there are no custom Android Auto screens.
-- `MainActivity` provides folder selection and rescanning controls. Selection
-  uses `ACTION_OPEN_DOCUMENT_TREE`; access is retained with a persistable SAF
-  grant, not broad filesystem permissions.
+- Android Auto browses a standard `Folders` category and indexed folder
+  hierarchy through MediaLibrarySession callbacks; folders are both browsable
+  and playable, with no custom Android Auto screens.
+- `MainActivity` provides folder selection, rescanning, and phone-side folder
+  playback controls. Folder playback is sent through the MediaLibrarySession.
+  Selection uses `ACTION_OPEN_DOCUMENT_TREE`; access is retained with a
+  persistable SAF grant, not broad filesystem permissions.
 - `FolderScanner` recursively enumerates the selected document tree on an IO
   dispatcher and indexes MP3/FLAC files, empty folders, metadata, and artwork.
 - `MusicLibraryRepository` owns an application-scoped scan coroutine and

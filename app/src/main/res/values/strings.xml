@@ -4,6 +4,9 @@
     <string name="library_settings_description">Choose one Music folder to index its MP3 and FLAC files. The index is stored offline and remains available to Android Auto when this screen is closed.</string>
     <string name="select_music_folder">Select Music Folder</string>
     <string name="rescan_music_library">Rescan Music Library</string>
+    <string name="play_music_folder">Play a music folder</string>
+    <string name="folder_playback_started">Starting folder playback.</string>
+    <string name="folder_playback_failed">Could not start playback for that folder.</string>
     <string name="music_folder_not_selected">Select a Music folder to build your offline library.</string>
     <string name="music_folder_index_not_ready">The selected folder has not been indexed yet.</string>
     <string name="music_folder_name">Music</string>

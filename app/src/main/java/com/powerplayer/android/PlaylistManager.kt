@@ -20,6 +20,11 @@ class PlaylistManager {
         title = "PowerPlayer",
     )
 
+    fun foldersCategory(): MediaItem = browseableItem(
+        mediaId = FOLDERS_ID,
+        title = FOLDERS_TITLE,
+    )
+
     fun folderItem(folder: FolderEntity): MediaItem = browseableItem(
         mediaId = folderMediaId(folder.folderId),
         title = folder.folderName,
@@ -98,6 +103,8 @@ class PlaylistManager {
 
     companion object {
         const val ROOT_ID = "library_root"
+        const val FOLDERS_ID = "library_folders"
+        const val FOLDERS_TITLE = "Folders"
         private const val FOLDER_ID_PREFIX = "folder:"
         private const val TRACK_ID_PREFIX = "track:"
 

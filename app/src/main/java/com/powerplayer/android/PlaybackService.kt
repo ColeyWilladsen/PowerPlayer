@@ -130,6 +130,15 @@ class PlaybackService : MediaLibraryService() {
 
         val query = item.requestMetadata.searchQuery.orEmpty()
         if (query.isBlank()) return null
+        val matchedFolder = findVoiceSearchFolder(query)
+        if (matchedFolder != null) {
+            val playlist = playlistManager.createFolderPlaylist(matchedFolder.folderId, musicLibrary)
+            if (playlist.mediaItems.size == 1) {
+                pendingExpandedFolderByTrackId[playlist.mediaItems.single().mediaId] =
+                    matchedFolder.folderId
+            }
+            return playlist.mediaItems
+        }
         val track = voiceSearchHandler.search(getVoiceSearchTracks(), query).firstOrNull()
             ?: return null
         return musicLibrary.findAudioFileById(track.id)
@@ -194,6 +203,7 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<MediaItem>> = submitOnIo {
             val item = when {
                 mediaId == PlaylistManager.ROOT_ID -> playlistManager.libraryRoot()
+                mediaId == PlaylistManager.FOLDERS_ID -> playlistManager.foldersCategory()
                 playlistManager.folderIdFromMediaId(mediaId) != null -> {
                     val folderId = playlistManager.folderIdFromMediaId(mediaId)
                     if (folderId == null) null else {
@@ -221,7 +231,8 @@ class PlaybackService : MediaLibraryService() {
             query: String,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<Void>> = submitOnIo {
-            val count = voiceSearchHandler.search(getVoiceSearchTracks(), query).size
+            val folderCount = if (findVoiceSearchFolder(query) == null) 0 else 1
+            val count = folderCount + voiceSearchHandler.search(getVoiceSearchTracks(), query).size
             session.notifySearchResultChanged(browser, query, count, params)
             LibraryResult.ofVoid(params)
         }
@@ -235,9 +246,11 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = submitOnIo {
             val matchingTracks = voiceSearchHandler.search(getVoiceSearchTracks(), query)
-            val items = matchingTracks.mapNotNull { track ->
+            val folderItem = findVoiceSearchFolder(query)?.let(playlistManager::folderItem)
+            val trackItems = matchingTracks.mapNotNull { track ->
                 musicLibrary.findAudioFileById(track.id)?.let(playlistManager::trackItem)
             }
+            val items = listOfNotNull(folderItem) + trackItems
             LibraryResult.ofItemList(pageItems(items, page, pageSize), params)
         }
 
@@ -250,8 +263,8 @@ class PlaybackService : MediaLibraryService() {
                 val folderId = playlistManager.folderIdFromMediaId(item.mediaId)
                 if (folderId != null) {
                     val playlist = playlistManager.createFolderPlaylist(folderId, musicLibrary)
-                    playlist.mediaItems.forEach { playlistItem ->
-                        pendingExpandedFolderByTrackId[playlistItem.mediaId] = folderId
+                    if (playlist.mediaItems.size == 1) {
+                        pendingExpandedFolderByTrackId[playlist.mediaItems.single().mediaId] = folderId
                     }
                     playlist.mediaItems
                 } else resolvePlayableItems(item) ?: run {
@@ -328,7 +341,13 @@ class PlaybackService : MediaLibraryService() {
                     startPositionMs,
                 )
             } else {
-                val queue = folderQueue(resolvedFile)
+                val resolvedFolderId = resolvedFileId?.let { fileId ->
+                    pendingExpandedFolderByTrackId.remove(PlaylistManager.trackMediaId(fileId))
+                }
+                val queue = folderQueue(
+                    resolvedFile,
+                    folderId = resolvedFolderId ?: resolvedFile.folderId,
+                )
                 MediaSession.MediaItemsWithStartPosition(
                     queue.first,
                     queue.second,
@@ -364,6 +383,10 @@ class PlaybackService : MediaLibraryService() {
 
     private suspend fun getChildren(parentId: String): List<MediaItem> {
         if (parentId == PlaylistManager.ROOT_ID) {
+            return listOf(playlistManager.foldersCategory())
+        }
+
+        if (parentId == PlaylistManager.FOLDERS_ID) {
             val rootFolder = musicLibrary.getLibrarySummary().rootFolder
             return listOfNotNull(rootFolder?.let(playlistManager::folderItem))
         }
@@ -377,6 +400,12 @@ class PlaybackService : MediaLibraryService() {
         return childFolders + directTracks
     }
 
+    private suspend fun findVoiceSearchFolder(query: String): FolderEntity? {
+        val folderQuery = voiceSearchHandler.normalizeQuery(query)
+        if (folderQuery.isBlank()) return null
+        return musicLibrary.findFolderByName(folderQuery)
+    }
+
     private suspend fun getVoiceSearchTracks(): List<AudioTrack> {
         val folderPaths = musicLibrary.getAllFolders().associate { it.folderId to it.relativePath }
         return musicLibrary.getAllAudioFiles().map { file ->
@@ -387,8 +416,9 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun folderQueue(
         file: AudioFileEntity,
         preferredMediaId: String? = PlaylistManager.trackMediaId(file.fileId),
+        folderId: String = file.folderId,
     ): Pair<List<MediaItem>, Int> {
-        val playlist = playlistManager.createFolderPlaylist(file.folderId, musicLibrary)
+        val playlist = playlistManager.createFolderPlaylist(folderId, musicLibrary)
         val selectedIndex = playlist.mediaItems.indexOfFirst { it.mediaId == preferredMediaId }
         return playlist.mediaItems to selectedIndex.coerceAtLeast(0)
     }

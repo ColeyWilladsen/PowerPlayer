@@ -23,6 +23,11 @@ class VoiceSearchHandlerTest {
         assertEquals(emptyList<AudioTrack>(), handler.search(tracks, "play the song"))
     }
 
+    @Test
+    fun normalizesFolderQueriesByRemovingVoiceCommandWords() {
+        assertEquals("classic rock", handler.normalizeQuery("Play the Classic Rock"))
+    }
+
     private fun track(id: String, title: String, artist: String) = AudioTrack(
         id = id,
         title = title,

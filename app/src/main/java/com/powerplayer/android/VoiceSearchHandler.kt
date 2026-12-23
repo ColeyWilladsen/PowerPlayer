@@ -3,13 +3,16 @@ package com.powerplayer.android
 import java.util.Locale
 
 class VoiceSearchHandler {
-    fun search(tracks: List<AudioTrack>, query: String): List<AudioTrack> {
-        val terms = query.lowercase(Locale.ROOT)
+    fun normalizeQuery(query: String): String =
+        query.lowercase(Locale.ROOT)
             .split(WORD_BOUNDARY)
             .filter { it.isNotBlank() && it !in VOICE_COMMAND_WORDS }
-        if (terms.isEmpty()) return emptyList()
+            .joinToString(" ")
 
-        val normalizedQuery = terms.joinToString(" ")
+    fun search(tracks: List<AudioTrack>, query: String): List<AudioTrack> {
+        val normalizedQuery = normalizeQuery(query)
+        if (normalizedQuery.isEmpty()) return emptyList()
+        val terms = normalizedQuery.split(' ')
         return tracks
             .filter { track ->
                 val searchableText = listOf(
