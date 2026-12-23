@@ -33,6 +33,11 @@ PowerPlayer on the phone and grant audio access before browsing local music.
 ## Android Auto and playback architecture
 
 - `PlaybackService` owns ExoPlayer and exposes a Media3 `MediaLibrarySession`.
+- ExoPlayer handles media audio focus, music audio attributes, headset
+  disconnection, and a player-managed local wake mode for screen-off playback.
+  Android's audio system handles Bluetooth, wired, and Android Auto routing;
+  Media3's session service manages the playback notification and foreground
+  service lifecycle.
 - Android Auto browses the service's root, songs, and folder hierarchy using
   standard media-browser APIs; there are no custom Android Auto screens.
 - `FolderScanner` reads audio metadata and content URIs from MediaStore.
