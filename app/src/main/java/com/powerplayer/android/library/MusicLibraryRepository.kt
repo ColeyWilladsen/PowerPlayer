@@ -105,6 +105,9 @@ class MusicLibraryRepository(
         val exact = folders.findByExactName(name)
         if (exact.isNotEmpty()) return exact.singleOrNull()
 
+        val caseInsensitive = folders.findByCaseInsensitiveName(name)
+        if (caseInsensitive.isNotEmpty()) return caseInsensitive.singleOrNull()
+
         val normalized = StableIds.normalizeFolderName(name)
         if (normalized.isEmpty()) return null
         val normalizedMatches = folders.findByNormalizedName(normalized)
@@ -117,7 +120,10 @@ class MusicLibraryRepository(
         val normalized = StableIds.normalizeFolderName(name)
         if (normalized.isEmpty()) return emptyList()
         val exact = database.folderDao().findByExactName(name)
-        return if (exact.isNotEmpty()) exact else database.folderDao().findByNormalizedName(normalized)
+        if (exact.isNotEmpty()) return exact
+        val caseInsensitive = database.folderDao().findByCaseInsensitiveName(name)
+        if (caseInsensitive.isNotEmpty()) return caseInsensitive
+        return database.folderDao().findByNormalizedName(normalized)
     }
 
     suspend fun getDuplicateFolderNames(): Map<String, List<FolderEntity>> {

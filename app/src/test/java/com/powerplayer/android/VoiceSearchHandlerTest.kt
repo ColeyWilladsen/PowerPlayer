@@ -1,6 +1,7 @@
 package com.powerplayer.android
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VoiceSearchHandlerTest {
@@ -24,8 +25,16 @@ class VoiceSearchHandlerTest {
     }
 
     @Test
-    fun normalizesFolderQueriesByRemovingVoiceCommandWords() {
-        assertEquals("classic rock", handler.normalizeQuery("Play the Classic Rock"))
+    fun preservesFolderNamesAndProducesCommandFreeCandidates() {
+        assertEquals("play the classic rock", handler.normalizeQuery("Play the Classic Rock"))
+        val classicRockCandidates =
+            handler.folderQueryCandidates("Okay Google, play the Classic-Rock on PowerPlayer")
+        assertEquals("classic rock", classicRockCandidates.last())
+
+        val theWhoCandidates = handler.folderQueryCandidates("Play The Who")
+        assertTrue(theWhoCandidates.contains("the who"))
+        assertEquals("who", theWhoCandidates.last())
+        assertEquals(listOf("1"), handler.search(tracks, "Play Here Comes The Sun").map { it.id })
     }
 
     private fun track(id: String, title: String, artist: String) = AudioTrack(

@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.room.Room
 import com.powerplayer.android.PlaylistManager
 import com.powerplayer.android.SettingsRepository
+import com.powerplayer.android.VoiceSearchHandler
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -69,6 +70,10 @@ class MusicLibraryRepositoryTest {
         assertNull(repository.findFolderByName("Live"))
         assertEquals(2, repository.findFoldersByName("live").size)
         assertEquals(2, repository.getDuplicateFolderNames()["live"]?.size)
+        val voiceMatch = VoiceSearchHandler()
+            .findFolder("Okay Google, play the Live on PowerPlayer", repository)!!
+        assertEquals(2, voiceMatch.matchingFolderCount)
+        assertEquals("Jazz/Live", voiceMatch.folder.relativePath)
         val indexedClassicRock = repository.findFolderByName(classicRock.name)!!
         assertEquals(1, repository.getFolderChildren(indexedClassicRock.folderId).size)
     }

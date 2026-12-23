@@ -41,6 +41,15 @@ interface FolderDao {
     @Query(
         """
         SELECT * FROM folders
+        WHERE folderName COLLATE NOCASE = :name COLLATE NOCASE
+        ORDER BY relativePath COLLATE NOCASE ASC, folderId ASC
+        """,
+    )
+    suspend fun findByCaseInsensitiveName(name: String): List<FolderEntity>
+
+    @Query(
+        """
+        SELECT * FROM folders
         WHERE normalizedName = :normalizedName
         ORDER BY relativePath COLLATE NOCASE ASC, folderId ASC
         """,

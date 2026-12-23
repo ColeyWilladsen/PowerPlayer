@@ -64,7 +64,9 @@ the selection is reused after restarts. No broad storage permission is required.
   later library scans do not mutate a queue already in progress. ExoPlayer
   provides shuffle/repeat controls, and playback errors advance past failed
   tracks. The service-owned queue survives ordinary Activity recreation.
-- `VoiceSearchHandler` matches spoken/search queries against track metadata.
+- `VoiceSearchHandler` normalizes media-search queries, prioritizes exact and
+  unique folder-name matches over track metadata, and resolves duplicate folder
+  names deterministically.
 - `SettingsRepository` stores the selected root folder and last track/position
   for playback resumption.
 
@@ -78,7 +80,27 @@ immediately using Media3's controller trust defaults: trusted media controllers
 receive playback controls, and untrusted browsers retain read-only library access
 instead of being denied.
 The media-play-from-search action is also registered and resolves voice queries
-through the local music library.
+through the local music library. Folder names take priority over metadata
+matches; duplicate folder names resolve deterministically by relative path and
+stable folder ID. An empty playback search resumes the last saved queue and
+position.
+
+### Voice-search diagnostics and device acceptance
+
+The app handles media-session search requests and the legacy
+`MEDIA_PLAY_FROM_SEARCH` service action, but Google Assistant/Gemini decides
+whether a spoken request is routed to PowerPlayer; the app cannot register or
+guarantee arbitrary phrases. Inspect local device logs with:
+
+```powershell
+adb logcat -s PowerPlayerPlayback
+```
+
+Relevant events identify a request received, folder match, generated playlist,
+playback start, or playback failure. If no request-received event appears, the
+assistant may not have routed the request to PowerPlayer. Successful host
+builds and unit tests do not verify real voice routing or playback in a Honda
+CR-V; that requires repeated in-vehicle Android Auto tests.
 
 ## Library tests
 
